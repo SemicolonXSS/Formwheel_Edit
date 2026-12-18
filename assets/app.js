@@ -6,7 +6,7 @@ function toast(s){const e=document.getElementById('toast');e.textContent=s;e.sty
 function uid(){return Math.random().toString(36).slice(2,10)}
 function fmt(s){s=Math.max(0,s||0);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0')}
 function selected(){return state.clips[state.selected]}
-function renderTrack(){const t=document.getElementById('track');t.innerHTML='';state.clips.forEach((c,i)=>{const d=document.createElement('div');d.className='clip '+(i===state.selected?'active':'');d.tabIndex=0;d.setAttribute('role','button');d.setAttribute('aria-pressed',String(i===state.selected));d.onclick=()=>selectClip(i);d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectClip(i);document.getElementById('track').children[i]?.focus()}};if(c.type==='video'){const v=document.createElement('video');v.src=c.url;v.muted=true;v.currentTime=0.1;d.appendChild(v)}else{const im=document.createElement('img');im.src=c.url;d.appendChild(im)}const l=document.createElement('div');l.className='label';l.textContent=(i+1)+'. '+c.name;d.appendChild(l);t.appendChild(d)})}
+function renderTrack(){const t=document.getElementById('track');t.innerHTML='';state.clips.forEach((c,i)=>{const d=document.createElement('div');d.className='clip '+(i===state.selected?'active':'');d.tabIndex=0;d.setAttribute('role','button');d.setAttribute('aria-pressed',String(i===state.selected));d.onclick=()=>selectClip(i);d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectClip(i);document.getElementById('track').children[i]?.focus()}};if(c.type==='video'){const v=document.createElement('video');v.src=c.url;v.muted=true;v.currentTime=0.1;d.appendChild(v)}else{const im=document.createElement('img');im.src=c.url;d.appendChild(im)}const l=document.createElement('div');l.className='label';l.textContent=(i+1)+'. '+c.name+' · '+fmt(clipDuration(c));d.appendChild(l);t.appendChild(d)});const summary=document.getElementById('fr-timeline-summary');if(summary)summary.textContent='클립 '+state.clips.length+'개 · 전체 '+fmt(totalDuration())}
 function selectClip(i){if(!state.clips[i])return;state.selected=i;renderTrack();draw();showInspector('media')}
 mediaInput.onchange=e=>[...e.target.files].forEach(file=>{const url=URL.createObjectURL(file);if(file.type.startsWith('video/')){const v=document.createElement('video');v.src=url;v.preload='metadata';v.onloadedmetadata=()=>{state.clips.push({id:uid(),type:'video',name:file.name,url,blob:file,duration:v.duration,start:0,end:v.duration,speed:1,volume:1,filter:'none',brightness:0,contrast:0,saturation:100,rotation:0,scale:1,x:.5,y:.5,muted:false});if(state.selected<0)state.selected=0;renderTrack();draw();showInspector('media')}}else{state.clips.push({id:uid(),type:'image',name:file.name,url,blob:file,duration:5,start:0,end:5,speed:1,volume:1,filter:'none',brightness:0,contrast:0,saturation:100,rotation:0,scale:1,x:.5,y:.5});if(state.selected<0)state.selected=0;renderTrack();draw();showInspector('media')}});toast('미디어를 추가했습니다.')
 
@@ -94,7 +94,7 @@ async function playTimeline(destination=null){
  return new Promise((resolve,reject)=>{
   function frame(){
    if(token!==timelineToken||!state.playing){resolve();return;}
-   const elapsed=context.currentTime-started,position=timelinePosition(clips,elapsed);
+   const elapsed=context.currentTime-started,position=timelinePosition(clips,elapsed);if(exporting){const p=document.getElementById('fr-export-progress');if(p)p.value=Math.min(99,Math.floor(elapsed/Math.max(.01,total)*100));}
    if(!position){stopTimeline();resolve();return;}
    const i=position.index,el=elements[i],c=clips[i];
    if(i!==current){if(current>=0&&elements[current].pause)elements[current].pause();current=i;if(c.type==='video'){el.currentTime=position.sourceTime;el.play().catch(error=>{stopTimeline();reject(error);});}}
@@ -119,7 +119,7 @@ async function loadProject(){
 async function exportVideo(){
  if(exporting)return;if(!state.clips.length)return toast('먼저 영상을 추가하세요.');
  if(!canvas.captureStream||!window.MediaRecorder)return toast('이 브라우저는 영상 내보내기를 지원하지 않습니다.');
- exporting=true;state.selectedObject=null;let stream,rec,destination;
+ exporting=true;state.selectedObject=null;let stream,rec,destination;const wrap=document.getElementById('fr-export-wrap'),progress=document.getElementById('fr-export-progress'),status=document.getElementById('fr-export-status');if(wrap)wrap.hidden=false;if(progress)progress.value=0;if(status)status.textContent='미디어 준비 중…';
  const locks=[...document.querySelectorAll('button,input,select')].map(el=>({el,disabled:el.disabled}));locks.forEach(({el})=>el.disabled=true);
  try{
   const context=ensureEditAudio();destination=context.createMediaStreamDestination();stream=canvas.captureStream(30);destination.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
@@ -128,9 +128,9 @@ async function exportVideo(){
   await Promise.all([...state.clips.map(c=>mediaFor(c)),...state.audios.map(a=>mediaFor(a,true))]);
   rec=new MediaRecorder(stream,{mimeType:mime});const parts=[];rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
   const finished=new Promise((resolve,reject)=>{rec.onstop=resolve;rec.onerror=e=>reject(e.error||Error('녹화 실패'));});
-  toast('전체 타임라인 '+fmt(totalDuration())+' 내보내기 중 · 이 탭을 열어두세요.');rec.start(1000);await playTimeline(destination);rec.stop();await finished;
+  toast('전체 타임라인 '+fmt(totalDuration())+' 내보내기 중 · 이 탭을 열어두세요.');if(status)status.textContent='영상 녹화 중…';rec.start(1000);await playTimeline(destination);rec.stop();await finished;if(progress)progress.value=100;if(status)status.textContent='완료 · 다운로드를 시작합니다.';
   const url=URL.createObjectURL(new Blob(parts,{type:mime})),link=document.createElement('a');link.href=url;link.download='FormWheel_Edit.webm';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('전체 영상과 오디오 내보내기가 완료되었습니다.');
- }catch(error){toast('내보내기 실패: '+error.message);}finally{if(rec&&rec.state!=='inactive')rec.stop();stopTimeline();stream?.getTracks().forEach(t=>t.stop());destination?.disconnect();for(const el of mediaCache.values())audioNodes.get(el)?.gain.disconnect();locks.forEach(({el,disabled})=>el.disabled=disabled);exporting=false;draw();}
+ }catch(error){if(status)status.textContent='내보내기 실패: '+error.message;toast('내보내기 실패: '+error.message);}finally{if(rec&&rec.state!=='inactive')rec.stop();stopTimeline();stream?.getTracks().forEach(t=>t.stop());destination?.disconnect();for(const el of mediaCache.values())audioNodes.get(el)?.gain.disconnect();locks.forEach(({el,disabled})=>el.disabled=disabled);exporting=false;draw();}
 }
 addEventListener('beforeunload',()=>{stopTimeline();for(const c of [...state.clips,...state.audios])URL.revokeObjectURL(c.url);editAudio?.close();});
 showInspector('media');draw();
